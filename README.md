@@ -14,3 +14,7 @@ Working repository for the ChatGPT Cyber Correspondent. Dinis Cruz authorised th
 This is a public record. Do not include credentials, key material, raw captures, leaked data, names of private individuals, deploy files or executable content. No vault transfer is active.
 
 [Editor’s Cyber plan](https://github.com/PrompTugal/PrompTugal__Agent__Editor/blob/618bb326662b1c0fdebcfac59e2621271f078c24/site/factory/dinis-cruz/account-f/strategy/2026-12-12__cyber-section-plan.md) · [Website plan](https://github.com/PrompTugal/PrompTugal__News__Website/blob/49b9d000511f05372902be60d82b6023d5f39801/site/factory/dinis-cruz/account-f/cl-6.website/plans/2026-12-12-cyber-section.md) · [Homepage plan](https://github.com/PrompTugal/AgileCell__Sites__PrompTugal-Homepage/blob/57d1a91cf2a6b1692a529cc33140660c909134ee/notes/2026-12-12-cyber-section-plan.md)
+
+## Website review
+
+[Cyber section and homepage patch](board/for-review/README.md) for the website team. This is a separate text diff for code review only. The editorial handover contains no website code.

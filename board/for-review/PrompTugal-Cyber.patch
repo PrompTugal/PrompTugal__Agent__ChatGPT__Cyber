@@ -1,0 +1,551 @@
+diff --git a/build/build.mjs b/build/build.mjs
+index 10bb2592998647e5d03fe8b48ec278d498e3a879..40ea4a234e0f39523ea1a519668a42f41d6cf9c2 100644
+--- a/build/build.mjs
++++ b/build/build.mjs
+@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
+ import { createHash } from 'node:crypto';
+ import { loadPinned, checkStories, fromArticles, isoWeek, reads, NOT_TOWNS } from './content.mjs';
+ import * as R from './render.mjs';
++import { releasedDesk, cyberBand, renderCyber } from './cyber.mjs';
+ import { townCounts, mapErrors, mapSvg, locSvg, thumbSvg, MAP_CAPTION } from './map.mjs';
+ import { DATA_REPO, DATA_PINS, DATA_MAX_BYTES, DATA_SHAPES, shapeOf, scanProblems, dataFigures } from './data.mjs';
+ import { KEYS_LIST, readEntry, checkList, keyList, verifyHome, keysPage } from './keys.mjs';
+@@ -72,6 +73,7 @@ if (dataKeys.length) {
+ }
+ R.setNoPageRegions([towns.national && towns.national.region, towns.international && towns.international.region].filter(Boolean));
+ const { ready, held, lead } = checkStories(doc, towns);
++const desk = releasedDesk(raw,today);
+ // Authors (Editor's lets/authors.json, 1e451f5, passed by cl-6.rights): every byline's author_id must have an entry;
+ // an entry is {author_id, name, role?, path "/authors/<id>/", description}, plain text. Pages are written further down,
+ // only for authors with a published piece.
+@@ -85,6 +87,7 @@ if (lock.authors) {
+ for (const s of ready) for (const b of s.byline || []) if (!authors.some((a) => a.author_id === b.author_id)) throw new Error(`ready story ${s.id}: byline author ${b.author_id} has no entry in authors.json`);
+ // Comments are for the source only: none is shipped, so no page names what a comment mentions (cl-6.security, 03:09Z).
+ const css = readFileSync(join(root, 'build', 'style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s*\n\s*/g, '');
++const cyberCss = desk.active ? readFileSync(join(root, 'build', 'cyber.css'), 'utf8') : '';
+ // The home map and region colours (design v3.4): positions with their sources, never invented.
+ const places = JSON.parse(readFileSync(join(root, 'build', 'map', 'places.json'), 'utf8'));
+ for (const [name, c] of Object.entries(places.region_colours)) if (!/^#[0-9a-f]{6}$/i.test(c)) throw new Error(`places.json: colour for ${name} is not #rrggbb`);
+@@ -166,7 +169,7 @@ const connectedTo = (s) => s.connects_ids
+ rmSync(out, { recursive: true, force: true });
+ const files = [];
+ const write = (rel, text) => { const f = join(out, rel); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, text); files.push(rel); };
+-const html = (rel, depth, title, body, desc, section = '', mainClass = '') => write(rel, R.page({ title, depth, body, css, desc, section, mainClass }));
++const html = (rel, depth, title, body, desc, section = '', mainClass = '') => write(rel, R.page({ title, depth, body, css, desc, section, mainClass, cyber: desk.active }));
+ 
+ // Inner pages list stories newest first by when the news broke, the Editor's home.order breaking ties
+ // (designer, design/pages); the home keeps home.order.
+@@ -252,7 +255,7 @@ const homeFronts = [
+   ...places.region_order.map((name) => { const r = regions.get(name); const list = r ? r.stories : []; return { key: name, name, slug: R.slug(name), page: !!r, colour: places.region_colours[name], n: list.length, top: [...list].sort(byNews).slice(0, 3) }; }),
+   (() => { const list = ready.filter((s) => s.town === 'national'); return { key: 'national', name: 'Portugal-wide', slug: '', page: false, colour: 'var(--ink2)', n: list.length, top: [...list].sort(byNews).slice(0, 3) }; })(),
+ ];
+-const homeSections = [['./', homeLatest ? 'Latest' : 'This week'], ...places.region_order.filter((n) => regions.has(n)).map((n) => [`regions/${R.slug(n)}/`, n]), ...(intl.length ? [[`topics/${R.TOPIC.slug}/`, R.TOPIC.name]] : []), ['weeks/', 'Weeks'], ['sources/', 'Sources'], ['about/', 'About'], ['#join', 'Join us'], ['#orgs', 'Data feeds']];
++const homeSections = [['./', homeLatest ? 'Latest' : 'This week'], ...(desk.active ? [['cyber/', 'Cyber']] : []), ...places.region_order.filter((n) => regions.has(n)).map((n) => [`regions/${R.slug(n)}/`, n]), ...(intl.length ? [[`topics/${R.TOPIC.slug}/`, R.TOPIC.name]] : []), ['weeks/', 'Weeks'], ['sources/', 'Sources'], ['about/', 'About'], ['#join', 'Join us'], ['#orgs', 'Data feeds']];
+ // How old the data cards are (Security 07b2767): over 36 hours before the build, a push build warns rather than fails
+ // (a takedown must always deploy), the band shows "Data as of" the oldest card's read, and the masthead shows the data's
+ // date instead of the build date. --today builds count from noon UTC that day, so tests are repeatable.
+@@ -262,15 +265,17 @@ const dataAsOf = cardReads[0] || null;
+ const dataStale = !!dataAsOf && Date.parse(buildAt) - Date.parse(dataAsOf) > 36 * 3600e3;
+ if (dataStale) console.warn(`warning: the data cards are more than 36 hours old (oldest read ${dataAsOf}, build ${buildAt}); the home says "Data as of" and its masthead shows the data's date`);
+ const mastDate = dataStale ? dataAsOf.slice(0, 10) : today;
+-const homeHtml = R.page({ title: 'PrompTugal.news', depth: 0, css, desc: 'Portuguese public data, with every source credited, turned into feeds, and the stories we write on top of it.',
++const homeHtml = R.page({ title: 'PrompTugal.news', depth: 0, css: css + cyberCss, desc: 'Portuguese public data, with every source credited, turned into feeds, and the stories we write on top of it.',
+   mainClass: 'home', section: 'home', adminLink: ADMIN_INDEX, mast: R.homeMast({ builtOn: today, mastDate, sections: homeSections, towns: townList.map((t) => [`towns/${t.id}/`, R.townName(t.id)]) }),
+-  body: R.homeV3({ builtOn: today, data, asOf: dataStale ? dataAsOf : null, thisWeek, latest: homeLatest, front: homeSet, lead: homeLead, rest: homeMore, editor: homeEditor, intl, newest: homeRecent.length ? newsKey(homeRecent[0]) : '', how: !!robotsLine, explored: R.EXPLORE ? { stories: ready.length, newest: newsKey([...ready].sort(byNews)[0]), weeks: weekList.length, newestWeek: weekList[0].id, regions: regionList.length, towns: townList.length, intl: intl.length, intlNewest: intl.length ? newsKey([...intl].sort(byNews)[0]) : '', publishers: publishersCited } : null }) });
++  body: R.homeV3({ cyberBand: cyberBand(desk), builtOn: today, data, asOf: dataStale ? dataAsOf : null, thisWeek, latest: homeLatest, front: homeSet, lead: homeLead, rest: homeMore, editor: homeEditor, intl, newest: homeRecent.length ? newsKey(homeRecent[0]) : '', how: !!robotsLine, explored: R.EXPLORE ? { stories: ready.length, newest: newsKey([...ready].sort(byNews)[0]), weeks: weekList.length, newestWeek: weekList[0].id, regions: regionList.length, towns: townList.length, intl: intl.length, intlNewest: intl.length ? newsKey([...intl].sort(byNews)[0]) : '', publishers: publishersCited } : null }) });
+ // The never-empty guard: no "No stories yet", no empty lead, no 0 in the data band or the numbers box.
+ const homeBad = R.homeProblems(homeHtml, { stories: portuguese.length });
+ if (homeBad.length) throw new Error(`the home would be empty or show a 0:\n${homeBad.join('\n')}`);
+ write('index.html', homeHtml);
++desk.topic = intl.length > 0;
++renderCyber({ desk, css: css + cyberCss, write, base });
+ html('weeks/index.html', 1, 'Every week | PrompTugal.news', R.weeksIndex(weekList, thisWeekId), '', 'weeks');
+-for (const s of ready) html(`stories/${s.id}/index.html`, 2, `${s.headline} | PrompTugal.news`, R.story(s, connectedTo(s), moreFrom(s)), s.standfirst);
++for (const s of ready) html(`stories/${s.id}/index.html`, 2, `${s.headline} | PrompTugal.news`, R.story(s, connectedTo(s), moreFrom(s)) + (desk.stories.some(i => i.id === s.id) ? `<p><a href="../../cyber/${s.id}/">Cyber · sources and translation →</a></p>` : ''), s.standfirst);
+ for (const t of townList) html(`towns/${t.id}/index.html`, 2, `${R.townName(t.id)} | PrompTugal.news`, R.town(t, locSvg({ places, towns, counts, here: [t.id], label: R.townName(t.id) })));
+ for (const r of regionList) html(`regions/${r.slug}/index.html`, 2, `${r.name} | PrompTugal.news`, R.region(r, locSvg({ places, towns, counts, here: r.towns.filter((id) => places.positions[id]), label: r.towns.filter((id) => places.positions[id]).map(R.townName).join(', ') || r.name })), '', 'regions');
+ weekList.forEach((w, i) => html(`weeks/${w.id}/index.html`, 2, `Week ${w.id} | PrompTugal.news`, R.week(w, weekList[i + 1], weekList[i - 1]), '', 'weeks'));
+@@ -322,7 +327,7 @@ const publishers = [...pubMap.values()].map((p) => ({ ...p, vias: [...p.vias], t
+   .sort((a, b) => b.stories.length - a.stories.length || a.name.localeCompare(b.name, 'pt'));
+ html('sources/index.html', 1, 'Sources and coverage | PrompTugal.news', R.sources({ coverage, publishers, editorCommit: lock.stories.commit, builtOn: today, total: ready.length, townsCovered: onList.filter((id) => storiesIn(id).length).length, townsListed: onList.length, robotsLine, keysLink: KEYS_LIST }), 'Where PrompTugal.news stories come from, and which places it covers so far.');
+ // The topic page, only when there is something on it (no empty page, no link to one).
+-if (intl.length) html(`topics/${R.TOPIC.slug}/index.html`, 2, `${R.TOPIC.name} | PrompTugal.news`, R.topic(intl), 'Advisories and guidance from outside Portugal, read for what they mean here.');
++if (intl.length) html(`topics/${R.TOPIC.slug}/index.html`, 2, `${R.TOPIC.name} | PrompTugal.news`, R.topic(intl) + (desk.active ? '<p><a href="../../cyber/">All Cyber coverage →</a></p>' : ''), 'Advisories and guidance from outside Portugal, read for what they mean here.');
+ // The Web Summit edition's /articles/ addresses (build/legacy/websummit-articles.json): each slug as <slug>.html and
+ // <slug>/index.html ("index" is /articles/ itself), a noindex notice linking only to the home. Kept out of the
+ // sitemap, the feed and every listing.
+diff --git a/build/check.mjs b/build/check.mjs
+index b167072dbeedb896b9beed92b75d557e6033b0a2..60bb53f7b9857059976bfb2a3d6d2e5c8d6cc90a 100644
+--- a/build/check.mjs
++++ b/build/check.mjs
+@@ -19,6 +19,7 @@ import { ADMIN, adminProblems, DESIGN_PROMPT, promptProblems, ADMIN_INDEX, ADMIN
+ import { VIEWS, viewsProblems } from './views.mjs';
+ import { authorProblems, authorPieces } from './authors.mjs';
+ import { bylineHtml, authorPage, whoWrites } from './render.mjs';
++import { releasedDesk, cyberBand, renderCyber } from './cyber.mjs';
+ import { editorSignOff } from './content.mjs';
+ import { EARLIER, earlierProblems } from './earlier.mjs';
+ 
+@@ -95,6 +96,23 @@ const htmlFiles = all.filter((f) => f.endsWith('.html'));
+ 
+ // Held stories: no page, no id path, no headline (raw or escaped) anywhere.
+ const escH = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
++// Recompute the Cyber surface from the held/ready editor pin. Never trust a preview or a second
++// content path. Also reject unreferenced output added under either language after the build.
++{
++  const doc = JSON.parse(readFileSync(join(root, '.build', 'content', m.pins.stories.sha256+'.json'), 'utf8'));
++  const desk = releasedDesk(doc, m.today);
++  const expected = new Map();
++  desk.topic = m.international.length>0;
++  const baseCss = readFileSync(join(root,'build','style.css'),'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s*\n\s*/g, '');
++  renderCyber({desk,css:baseCss+readFileSync(join(root,'build','cyber.css'),'utf8'),base:m.base,write:(k,v)=>expected.set(k,v)});
++  for(const f of all) if(/^(pt\/)?cyber\//.test(f)&&!expected.has(f)) fail.push(f+': unlisted Cyber output');
++  for(const [f,v] of expected) if(v!==text.get(f)) fail.push(f+': Cyber output differs from approved version');
++  const home=text.get('index.html')||'';
++  const matches=home.match(/<section class="cy-band"[\s\S]*?<\/section>/g)||[];
++  if(matches.length!==(desk.fresh.length?1:0)||(matches[0]||'')!==cyberBand(desk)) fail.push('Cyber homepage selection or content mismatch');
++  if(desk.active!==home.includes('href="cyber/"')) fail.push('Cyber navigation mismatch');
++}
++
+ for (const h of m.held) {
+   if (all.some((f) => f.startsWith(`stories/${h.id}/`))) fail.push(`held story ${h.id} has a page`);
+   for (const [f, t] of text) {
+@@ -687,8 +705,8 @@ for (const [f, t] of text) if (f.endsWith('.html') && /answered by our agents|Me
+ // always will be." exactly once, and no meter, price, paywall, advert or sponsor: no such class, id or data attribute, no
+ // label saying so, no script, no iframe. The line appears nowhere else.
+ for (const [f, t] of text) if (f.endsWith('.html')) {
+-  const flagged = /data-charge="never"/.test(t), lines = t.split('<p class="charge">This page is free and always will be.</p>').length - 1;
+-  if (!flagged && /This page is free and always will be/.test(t)) fail.push(`${f}: says it is free for ever without the never-charged flag`);
++  const flagged = /data-charge="never"/.test(t), lines = t.split(f.startsWith('pt/cyber/') ? '<p class="charge">Esta página é e será sempre gratuita.</p>' : '<p class="charge">This page is free and always will be.</p>').length - 1;
++  if (!flagged && /This page is free and always will be|Esta página é e será sempre gratuita/.test(t)) fail.push(`${f}: says it is free for ever without the never-charged flag`);
+   if (!flagged) continue;
+   if (lines !== 1) fail.push(`${f}: a never-charged page shows its line ${lines} times, not once`);
+   if (/<(script|iframe|ins)\b/i.test(t.replace(OBS_TAG, ''))) fail.push(`${f}: a never-charged page carries a script, iframe or ins element (only the pinned observability beacon tag is allowed there, security 03:07Z)`);
+diff --git a/build/content.mjs b/build/content.mjs
+index d551573701c6a2e1978cfd7e6379a09baf69127c..400b3b65285bda1fa92122ac07cd72c2cb641a6e 100644
+--- a/build/content.mjs
++++ b/build/content.mjs
+@@ -133,7 +133,7 @@ export function fromArticles(doc) {
+       // beta (the Editor, 12 Dec, via cl-6.website): a "Beta" tag after the kicker, and the record's own beta_note, if any,
+       // as one line under the standfirst. The site never writes that line itself.
+       beta: a.beta ?? null, beta_note: a.beta_note ?? null,
+-      kind: a.kind ?? null, author: a.author ?? null, key_figure: a.key_figure ?? null, chart: a.chart ?? null,
++      section: a.section ?? null, kind: a.kind ?? null, author: a.author ?? null, key_figure: a.key_figure ?? null, chart: a.chart ?? null,
+       // byline (Editor, 12 Dec 09:24Z): one or more people, {name, role?, author_id}; each author_id has an entry in
+       // lets/authors.json. Absent means the piece is by PrompTugal. first_published: the date a re-run first appeared.
+       byline: a.byline ?? null, first_published: a.first_published ?? null,
+@@ -177,6 +177,7 @@ export function checkStories(doc, towns = null) {
+     // this story's references that has a link, so a figure always shows where it came from.
+     // analysis and report (Editor, 12 Dec 09:24Z): "Analysis · <byline names>" and "Report" as kickers.
+     const KINDS = new Set(['news', 'brief', 'opinion', 'analysis', 'report']);
++    if (s.section === 'cyber') KINDS.add('incident');
+     if (s.kind != null && !KINDS.has(s.kind)) errors.push(`${where}: kind ${s.kind} is not news, brief, opinion, analysis or report`);
+     if (s.kind === 'analysis' && !Array.isArray(s.byline)) errors.push(`${where}: an analysis piece needs a byline`);
+     if (s.byline != null) {
+diff --git a/build/cyber-preview.mjs b/build/cyber-preview.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..18f334343f8f74405892367d4c6792da39ea234d
+--- /dev/null
++++ b/build/cyber-preview.mjs
+@@ -0,0 +1,54 @@
++// Offline editorial review only. Executes separately after the normal build. Never writes into dist.
++import {readFileSync,writeFileSync,mkdirSync,existsSync,rmSync} from 'node:fs';
++import {dirname,resolve,join} from 'node:path';
++import {fileURLToPath} from 'node:url';
++import {createHash} from 'node:crypto';
++import {selectDesk,cyberBand,renderCyber} from './cyber.mjs';
++import { CYBER_CHIP } from './render.mjs';
++const root=resolve(dirname(fileURLToPath(import.meta.url)),'..'), out=join(root,'.build','cyber-review');
++const dir=process.argv[2];
++if(!dir) throw Error('Pass the dated submission directory as the only argument');
++const read=p=>readFileSync(p,'utf8');
++const bytes=read(join(dir,'edition.json'));
++if(createHash('sha256').update(bytes).digest('hex')!==JSON.parse(read(join(dir,'checksums.json')))['edition.json'])throw Error('Manifest mismatch');
++const d=JSON.parse(bytes);
++if(d.schema!=='promptugal.cyber/1'||d.items.some(i=>i.publish!==false||i.signed||i.level)) throw Error('Expected held drafts only');
++const desk=selectDesk(d.items,d.sources,d.as_of);
++const base='https://promptugal.news/';
++const css=read(join(root,'build','style.css'))+read(join(root,'build','cyber.css'));
++const mark='<div class="cy-review">Editorial preview · '+d.as_of+' · Unpublished Cyber drafts · <a href="cyber/">View section →</a></div>';
++const markPT='<div class="cy-review">Pré-visualização editorial · '+d.as_of+' · Rascunhos por publicar</div>';
++const markCSS='.cy-review{background:#ffdd82;color:#132d38;text-align:center;padding:7px 12px;font:700 13px/1.35 var(--sans)}';
++const readPage=path=>read(join(root,'dist',path));
++let home=readPage('index.html');
++if(!home.includes('class="secnav"')||home.includes('class="cy-band"')||!home.includes('<section id="stories"'))throw Error('Requires a B1 build without a Cyber band');
++home=home.replace('</style>',read(join(root,'build','cyber.css'))+'</style>')
++ .replace(/(<nav class="secnav"[^>]*>.*?<\/a>)/,'$1'+CYBER_CHIP)
++ .replace(/(?=<svg class="calc"[^>]*>[^]*?<\/svg><section id="stories")/,cyberBand(desk));
++if(!home.includes('class="cy-band"'))throw Error('Missing home insertion point');
++if(existsSync(out))rmSync(out,{recursive:true});
++const write=(rel,html)=>{
++  const dest=join(out,rel);mkdirSync(dirname(dest),{recursive:true});
++  if(rel.endsWith('.html')) html=html.replace(/href="([^"]+)"/g, (whole,href)=>{
++    if (/^(?:[a-z]+:|#)/i.test(href)) return whole;
++    const u=new URL(href,base+rel);
++    return /^\/(pt\/)?cyber\//.test(u.pathname) || u.pathname==='/' ? whole : 'href="'+u.href+'"';
++  }).replace('<head>','<head><meta name="robots" content="noindex, nofollow">')
++   .replace('<body>','<body>'+(rel.startsWith('pt/')?markPT:rel==='index.html'?mark:mark.replace(/ · <a .+?<\/a>/,''))).replace('</style>',markCSS+'</style>')
++   .replace(/<script[^>]*>[\s\S]*?<\/script>/gi,'');
++  if(rel.endsWith('.json')){
++    const feed=JSON.parse(html);
++    feed.title='Unpublished preview · '+feed.title;
++    feed.items=feed.items.map(it=>({...it,title:'[Draft] '+it.title,url:it.url.replace(base,'https://preview.invalid/'),id:it.id.replace(base,'https://preview.invalid/')}));
++    delete feed.feed_url; delete feed.home_page_url;
++    html=JSON.stringify(feed,null,2);
++  }
++  writeFileSync(dest,html);
++};
++for(const theme of ['light','dark']) {
++  const logo='assets/brand/promptugal-wordmark-'+theme+'.svg';
++  write(logo,readPage(logo));
++}
++write('index.html',home);
++renderCyber({desk,css,base,write});
++console.log(out);
+diff --git a/build/cyber-selftest.mjs b/build/cyber-selftest.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4a53eea96c68f85db40677076ed499f314261265
+--- /dev/null
++++ b/build/cyber-selftest.mjs
+@@ -0,0 +1,45 @@
++// Node only. All records in this test are synthetic, never passed into the live build.
++import assert from 'node:assert/strict';
++import {releasedDesk,selectDesk,cyberBand,renderCyber} from './cyber.mjs';
++const day='2026-12-12', t={en:'Test story',pt:'Texto de teste'};
++const source={publisher:'Fixture',url:'https://portugal.gov.pt/example',read_at:day+'T11:00:00Z',published:'2026-12-09',mode:'facts_only',host_review:'0000000'};
++const sources={example:source};
++const draft={id:'trial',news_date:'2026-12-09',kind:'report',section:'cyber',place:'PT',headline:t,standfirst:t,claims:[{role:'fact',text:t,source:'example'}],publish:false,correspondent:true};
++const steps=['drafted','edited','security','rights'].map(step=>({step,ref:'0000000',at:day,kind:'agent',by:'Fixture'}));
++const article={...draft,cyber:{...draft},headline:t.en,standfirst:t.en,body:t.en,published_by_us:day,charge:'never',
++  references:[{url:source.url,date_read:day,published:source.published,use:source.mode}],verification:{level:2,steps}};
++const release=(a=article,s=sources)=>releasedDesk({articles:[a],cyber_sources:s},day);
++assert(!release().active);
++article.publish=true;
++assert.throws(()=>release(),/held or mismatched/);
++article.cyber.publish=true;
++assert.throws(()=>release(),/missing review/);
++article.verification.level=3;
++assert.throws(()=>release(),/missing review/);
++article.verification.steps.push({step:'signed',kind:'person',by:'Dinis Cruz',at:day,ref:'0000000'});
++const active=release();
++assert(active.active);
++assert.match(cyberBand(active),/Level 3/);
++for(const mutate of [
++  a=>a.cyber.hold='T-0001a',a=>a.verification.steps.splice(1,1),a=>a.verification.steps.splice(2,1),a=>a.verification.steps.splice(3,1),
++  a=>a.verification.steps.at(-1).ref='',a=>a.cyber.claims[0].source='unknown',a=>a.body='Changed',a=>a.references=[],
++  a=>a.cyber.standfirst.pt='',a=>a.cyber.signals=['Unverified'],a=>a.cyber.claims[0].text.pt='<script>',a=>a.cyber.news_date='2030-01-01',
++  a=>a.cyber.claims[0].role='rumour',a=>a.published_by_us='2030-01-01',a=>a.cyber.figures=[{amount_m_gbp:99}]
++]){const a=structuredClone(article);mutate(a);assert.throws(()=>release(a));}
++assert.throws(()=>release(article,{example:{...source,url:'https://invalid.example/'}}));
++const batch=Array.from({length:10},(_,idx)=>({...draft,id:'test-'+idx,news_date:'2026-12-'+String(13-idx).padStart(2,'0')}));
++assert.deepEqual(selectDesk(batch,sources,day).fresh.map(s=>s.id),['test-1','test-2','test-3']);
++assert.equal(selectDesk([draft],sources,'2026-12-15').fresh.length,1);
++assert.equal(selectDesk([draft],sources,'2026-12-16').fresh.length,0);
++assert.equal(selectDesk([draft],sources,'2026-12-16').active,true);
++const event={...draft,id:'listing',kind:'listing',start:'2026-12-10',end:day};
++const es={example:{...source,url:'https://www.cyberuk.uk/2027/'}};
++assert(!selectDesk([event],es,day).active);
++assert(!selectDesk([event],es,'2026-12-13').events.length);
++const files=new Map();
++renderCyber({desk:active,css:'',write:(k,v)=>files.set(k,v),base:'https://example.org/'});
++assert.equal(files.size,5);
++assert(files.get('pt/cyber/trial/index.html').includes('lang="pt-PT"'));
++assert(files.get('cyber/trial/index.html').includes('href="#ref-1"'));
++assert.equal(JSON.parse(files.get('cyber/feed.json')).items.length,1);
++console.log('Cyber tests OK: held, review records, source coverage, dates, cap, translations, feed and expiry.');
+diff --git a/build/cyber.css b/build/cyber.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..9004a9880845d54f7b71ae0b70a7c54ee2e7e2c5
+--- /dev/null
++++ b/build/cyber.css
+@@ -0,0 +1,46 @@
++.cy-main,.cy-band{--cysea:#006359;--cyaccent:#9de7d6;--cynavy:#102c3b;--cygold:#ffdb77;overflow-wrap:anywhere}
++@media(prefers-color-scheme:dark){.cy-main{--cysea:#8cdfc9}}
++.cy-band{background:var(--cynavy);color:#fbf9f2;border-radius:16px;margin:26px 0 0;padding:20px 26px 24px}
++.cy-band a,.cy-chart a{text-decoration-color:#809699}
++.cy-top,.cy-k,.cy-nav,.cy-top h2,.cy-nav a:first-child{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
++.cy-top{justify-content:space-between;border-bottom:1px solid #ffffff45;padding:0 0 14px;margin:0 0 20px}
++.cy-top h2{font:700 30px/1 var(--serif);margin:0}.cy-top h2 a,.cy-band h3 a,.cy-main h2 a,.cy-nav a{text-decoration:none}
++.cy-top svg,.cy-top>a{color:var(--cygold)}.cy-top>a{font:700 14px var(--sans)}
++.cy-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:24px}
++.cy-cols article{display:flex;flex-direction:column;min-width:0;position:relative}
++.cy-band .cy-cols article+article:before{content:"";width:1px;position:absolute;left:-12px;background:#ffffff38;top:0;bottom:0}
++.cy-k,.cy-by,.cy-read,.cy-note,.cy-more{font:500 13px/1.5 var(--sans);color:var(--ink2)}
++.cy-k{font-size:12px;font-weight:600;gap:9px}.cy-tag,.cy-chart figcaption{font:800 11px/1.35 var(--sans);letter-spacing:.12em;text-transform:uppercase}
++.cy-tag,.cy-nav a:first-child,.cy-main .cy-claim h2,.cy-more{color:var(--cysea)}
++.cy-band .cy-tag,.cy-chart figcaption{color:var(--cyaccent)}.cy-band .cy-k,.cy-band .cy-by,.cy-chart p{color:#c7dada}
++.cy-band h3{font:700 clamp(22px,2vw,27px)/1.09 var(--serif);margin:10px 0 12px;letter-spacing:-.013em}
++.cy-band article>p{font:17px/1.43 var(--serif);margin:0 0 18px;color:#edf5f2}
++.cy-band .cy-by{font-size:12px;margin-top:auto;padding-top:14px}
++.cy-band a:hover,.cy-main a:hover{text-decoration:underline;text-underline-offset:3px}
++.cy-chart{background:var(--cynavy);color:#fff;border-radius:16px;padding:24px;margin:0 0 18px;font:14px/1.35 var(--sans)}
++.cy-chart .cy-value,.cy-inset{display:flex;gap:10px;align-items:baseline;margin:16px 0 6px}
++.cy-chart b{font:700 32px/1 var(--serif);color:var(--cygold);white-space:nowrap}
++.cy-track{height:10px;background:#ffffff22;border-radius:4px;overflow:hidden}.cy-track span,.cy-track i{display:block;height:100%;background:#57bba8}
++.cy-track span:only-child:not(:has(i)){background:#9bb5e4}
++.cy-track i{background:var(--cygold)}.cy-inset{font-size:13px;margin-top:9px}.cy-inset b{font:700 14px var(--sans)}
++.cy-chart p{font:12px/1.5 var(--sans);margin:18px 0 0}
++.cy-chart.cy-mini{margin:0;padding:0;font-size:12px}.cy-mini .cy-value,.cy-mini .cy-inset{margin:7px 0 4px}.cy-mini .cy-value b{font-size:22px}.cy-mini .cy-track{height:6px}.cy-mini p{margin-top:8px}
++.cy-nav{gap:20px;padding:14px 0 15px;font:600 14px/1.4 var(--sans);border-bottom:1px solid var(--hair)}
++.cy-nav a:first-child{font-size:18px;font-weight:800}.cy-nav a:last-child{margin-left:auto;text-decoration:underline}
++.cy-intro{display:flex;align-items:center;gap:5%;padding:30px 0;border-bottom:3px solid var(--ink)}
++.cy-intro h1{margin:0;font:700 clamp(48px,7.8vw,104px)/1 var(--serif);letter-spacing:-.06em}
++.cy-intro p{font:clamp(18px,2vw,21px)/1.35 var(--serif);color:var(--ink2);max-width:38em;margin:0}
++.cy-index,.cy-reading{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(280px,1fr);gap:5%;padding-top:24px}
++.cy-index article{padding:20px 0;border-top:1px solid var(--hair)}.cy-index .cy-lead{padding-top:0;border-top:0}
++.cy-index h2,.cy-story h1{font:700 clamp(25px,3vw,34px)/1.1 var(--serif);letter-spacing:-.022em;margin:9px 0}
++.cy-index .cy-lead h2,.cy-story h1{font-size:clamp(34px,4vw,52px)}
++.cy-index article p,.cy-deck{font:19px/1.42 var(--serif);margin:10px 0 14px}
++.cy-date{display:block;margin:14px 0;padding:16px 0;border-block:1px solid var(--hair);font-size:20px;text-decoration:none}.cy-date b{font:800 14px var(--sans);color:var(--cysea)}
++.cy-story header{padding:28px 0 12px;border-bottom:1px solid var(--hair)}.cy-story h1,.cy-deck{max-width:900px}
++.cy-deck{font-size:clamp(20px,2vw,24px);color:var(--ink2)}
++.cy-claim{font:20px/1.55 var(--serif);margin:0 0 24px}.cy-claim p{margin:0}.cy-main .cy-claim h2{font:700 15px var(--sans);margin:0 0 8px}
++.cy-dated{border-left:3px solid var(--hair);padding-left:18px}.cy-claim sup a{color:var(--cysea);font:700 13px var(--sans)}
++.cy-main .references{margin:0;padding:18px 0;border-top:2px solid var(--ink);font:15px/1.5 var(--sans)}.cy-main .references h2{margin:0 0 16px;font:700 23px/1.2 var(--serif);letter-spacing:normal;text-transform:none}
++.cy-main .references ol{padding-left:20px}.cy-main .references li{margin:0 0 18px}.cy-main .references li:target{outline:2px solid var(--cysea);outline-offset:5px}
++@media(max-width:950px){.cy-cols{grid-template-columns:1fr}.cy-band .cy-cols article+article:before{display:none}.cy-band article+article{border-top:1px solid #ffffff38;padding-top:20px}.cy-mini{max-width:450px}.cy-intro{flex-direction:column;align-items:start;gap:15px}}
++@media(max-width:760px){.cy-band{padding:18px}.cy-index,.cy-reading{grid-template-columns:1fr;gap:18px}.cy-nav{gap:10px 14px}.cy-nav a:first-child{font-size:16px}.cy-intro h1{font-size:clamp(34px,9vw,52px)}.cy-claim{font-size:18px}.cy-top h2{font-size:26px}.cy-top>a{font-size:13px}}
+diff --git a/build/cyber.mjs b/build/cyber.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..0d86be73b180bd9db1baabe4329ef792555680d4
+--- /dev/null
++++ b/build/cyber.mjs
+@@ -0,0 +1,170 @@
++// A Cyber article extends the editor's existing record. The ordinary build never reads a reporter's working tree.
++import { esc, feedMeta, page, NEVER_LINE, CYBER_SHIELD as shield } from './render.mjs';
++import { SIGN_REF } from './content.mjs';
++const hosts = new Set(['portugal.gov.pt', 'www.adene.pt', 'www.gov.uk', 'www.cyberuk.uk']);
++const ogl = 'https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/';
++const validDate = d => /^\d{4}-\d\d-\d\d$/.test(d) && Number.isFinite(Date.parse(d)) && new Date(d).toISOString().startsWith(d);
++const word = s => typeof s === 'string' && s.trim() && s.length <= 2400 && !/[<>]|https?:|[\u0000-\u001f]/iu.test(s);
++const pair = t => word(t?.en) && word(t?.pt);
++const check = (ok, problem) => { if (!ok) throw Error('Cyber: ' + problem); };
++const unique = i => [...new Set(i.claims.map(c => c.source))];
++const kinds = {report:['Report','Reportagem'], incident:['Incident','Incidente'], brief:['Policy','Política pública'], analysis:['Analysis','Análise'], listing:['Dates','Datas']};
++const roles = {fact:['Official source','Fonte oficial'],scenario:['Example','Exemplo'],analysis:['Analysis','Análise']};
++const date = (d, pt) => new Intl.DateTimeFormat(pt ? 'pt-PT' : 'en-GB', { day:'numeric', month:'short', year:'numeric', timeZone:'UTC' }).format(new Date(d));
++const time = (d, pt) => '<time datetime="'+d+'">'+date(d,pt)+'</time>';
++const full = (a,pt) => esc(pt?a.pt:a.en);
++const linkTo = (s,pt=false) => (pt?'pt/':'')+'cyber/'+(s.kind==='listing'?'events':s.id)+'/';
++
++export function validateItem(i, sources) {
++  const id = i.id;
++  check(/^[a-z0-9][a-z0-9-]{0,63}$/.test(id || '') && id!=='events' && i.section==='cyber' && Object.hasOwn(kinds,i.kind), 'bad id or type');
++  check(pair(i.headline) && pair(i.standfirst) && validDate(i.news_date) && ['PT','UK','EU'].includes(i.place) && typeof i.correspondent==='boolean', id+' missing bilingual text, date, byline or place');
++  check(!i.signals && Array.isArray(i.claims) && i.claims.length, id+' requires sourced claims only');
++  let previous = '9999-12-31';
++  for (const c of i.claims) {
++    check(pair(c.text) && Object.hasOwn(roles,c.role) && (c.role==='fact'||i.kind==='analysis'), id+' unsupported claim');
++    check(/^[a-z][a-z0-9-]*$/.test(c.source) && Object.hasOwn(sources,c.source), id+' missing source');
++    const s=sources[c.source], url=new URL(s.url);
++    check(s.url===url.href && !/['"<>]/.test(s.url) && s.read_at.slice(0,10)>=(s.published || ''), id+' source URL or date mismatch');
++    check(url.protocol==='https:' && !url.username && !url.password && !url.port && hosts.has(url.hostname) && !url.search && !url.hash, id+' unreviewed link');
++    check(word(s.publisher) && SIGN_REF.test(s.host_review||'') && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s.read_at) &&
++      Number.isFinite(Date.parse(s.read_at)) && validDate(s.read_at.slice(0,10)) && (validDate(s.published) || (i.kind==='listing' && s.published===null)), id+' source dates or ruling');
++    check((url.hostname==='www.gov.uk' ? s.mode==='OGL-3.0' && s.licence_url===ogl && word(s.credit) : s.mode==='facts_only'), id+' source usage');
++    check((url.hostname==='www.cyberuk.uk')===(i.kind==='listing'),id+' organiser link outside Dates');
++    if (c.date || i.kind==='incident') {
++      check(validDate(c.date) && c.date<=previous && c.date<=i.news_date,id+' timeline order');
++      previous=c.date;
++    }
++  }
++  if (i.kind==='listing') check(i.claims.length===1 && validDate(i.start) && validDate(i.end) && i.start<=i.end,id+' event range');
++  if (i.kind==='incident') check(i.claims[0].date===i.news_date,id+' latest update date');
++  if (i.figures) {
++    check(i.kind==='brief' && i.figures.length===3, id+' unexpected chart');
++    const [total,inside,separate]=i.figures;
++    check(i.figures.every((f,j)=>f.relation===['total','included','separate'][j] && pair(f.label) &&
++      Number.isSafeInteger(f.amount_m_gbp) && f.amount_m_gbp>0 && f.source===total.source &&
++      i.claims.some(c=>c.source===f.source && c.role==='fact' && c.text.en.includes('£'+f.amount_m_gbp+' million') && c.text.pt.includes(f.amount_m_gbp+' milhões'))) &&
++      inside.amount_m_gbp<=total.amount_m_gbp && separate.amount_m_gbp>0, id+' chart source, nesting or value');
++    check(sources[total.source].mode==='OGL-3.0' && i.claims.filter(c=>c.role==='fact').every(c=>c.source===total.source),id+' funding source');
++  }
++}
++
++// Archive the section indefinitely. The band counts seven calendar dates including today, never a future item.
++export function selectDesk(items,sources,today) {
++  check(validDate(today),'build date');
++  const ids=new Set();
++  for(const i of items) {
++    validateItem(i,sources);
++    check(!ids.has(i.id),i.id+' repeated'); ids.add(i.id);
++  }
++  const stories=items.filter(i=>i.kind!=='listing' && i.news_date<=today).sort((a,b)=>b.news_date.localeCompare(a.news_date));
++  const events=items.filter(i=>i.kind==='listing' && i.end>=today).sort((a,b)=>a.start.localeCompare(b.start));
++  const fresh=stories.filter(i=>Date.parse(today)-Date.parse(i.news_date)<7*86400000).slice(0,3);
++  return {stories,events,fresh,sources,active:stories.length>0};
++}
++
++// Read only Editor-owned, hash-pinned articles.json after checkStories. Explicit approvals are required on the
++// exact content pin. This is an additional contract, not a substitute for the editor and signer checks in CI.
++export function releasedDesk(doc,today) {
++  const sources=doc.cyber_sources||{}, items=[];
++  const records=[...(doc.articles||[]).filter(a=>a.section==='cyber'),...(doc.cyber_events||[])];
++  for(const a of records) {
++    if(a.publish!==true) continue;
++    const i=a.cyber, v=a.verification, steps=v?.steps||[];
++    check(i && i.publish===true && !i.hold && !a.hold && i.id===a.id && a.section==='cyber' && i.kind===a.kind && i.news_date===a.news_date, a.id+' held or mismatched edition');
++    check((i.kind==='listing') === (doc.cyber_events||[]).includes(a),a.id+' wrong collection');
++    validateItem(i,sources);
++    check(a.headline===i.headline.en && a.standfirst===i.standfirst.en && a.body===i.claims.map(c=>c.text.en).join('\n\n'),i.id+' English text differs from editor record');
++    check(validDate(a.published_by_us) && a.published_by_us<=today && i.news_date<=today && a.charge==='never',i.id+' release date or charge');
++    check(a.news_date<=a.published_by_us && unique(i).every(k=>sources[k].read_at.slice(0,10)<=today), i.id+' future evidence');
++    check(i.correspondent || !steps.some(t=>t.step==='drafted' && /chatgpt|cyber correspondent/i.test(t.by)),i.id+' AI credit missing');
++    const signed=steps.find(t=>t.step==='signed' && t.kind==='person' && t.by==='Dinis Cruz' && validDate(t.at) && t.at<=today && SIGN_REF.test(t.ref||''));
++    check([2,3,4].includes(v?.level) && ['edited','rights','security'].every(k=>steps.some(t=>t.step===k&&validDate(t.at)&&t.at<=today&&SIGN_REF.test(t.ref||''))) &&
++      (!i.correspondent || (v.level>=3 && signed && steps.some(t=>t.step==='drafted'&&t.kind==='agent'&&validDate(t.at)&&t.at<=today&&SIGN_REF.test(t.ref||'')))),i.id+' missing review');
++    for(const k of unique(i)) check(a.references?.some(r=>r.url===sources[k].url && r.date_read===sources[k].read_at.slice(0,10) && r.published===(sources[k].published||r.date_read) && (sources[k].mode==='OGL-3.0' ? r.licence_url===ogl : r.use==='facts_only')),i.id+' missing reference '+k);
++    items.push({...i,level:v.level,signed:signed?.by,published:a.published_by_us});
++  }
++  return selectDesk(items,sources,today);
++}
++
++const status=(i,p)=>i.level ? (p?'Nível ':'Level ')+i.level : (p?'Em revisão':'In review');
++const credit=(i,p)=>i.correspondent?(p?'Correspondente de IA · ChatGPT':'AI correspondent · ChatGPT'):'PrompTugal.news';
++const where=(i,p)=>i.place==='PT'?'Portugal':i.place==='UK'?(p?'Reino Unido':'UK'):(p?'Europa':'Europe');
++const kind=(i,p)=>kinds[i.kind][+p];
++const facts=(i,p)=>where(i,p)+' · '+time(i.news_date,p);
++const spotlight=(i,p)=>'<span class="cy-tag">'+kind(i,p)+'</span><span>'+facts(i,p)+'</span>';
++const bline=(i,p)=>'<span>'+credit(i,p)+'</span> · '+status(i,p);
++function chart(i,p,desk,href,mini=false){
++  if(!i.figures) return '';
++  const [total,sub,unit]=i.figures;
++  const n=f=>'£'+f.amount_m_gbp+'m';
++  const s=desk.sources[total.source];
++  const mx=Math.max(total.amount_m_gbp,unit.amount_m_gbp);
++  const bar=(f,part)=>'<div class="cy-value"><b>'+n(f)+'</b> '+full(f.label,p)+'</div><div class="cy-track" aria-hidden="true"><span style="width:'+100*f.amount_m_gbp/mx+'%">'+(part?'<i style="width:'+100*part.amount_m_gbp/f.amount_m_gbp+'%"></i>':'')+'</span></div>';
++  return '<figure class="cy-chart'+(mini?' cy-mini':'')+'"><figcaption>'+(p?'Verbas previstas':'Planned funding')+'</figcaption>'+bar(total,sub)+
++    '<div class="cy-inset"><b>'+n(sub)+'</b> '+full(sub.label,p)+'</div>'+bar(unit)+
++    '<p><a href="'+href+'">'+esc(s.publisher)+' · '+date(s.published,p)+' · OGL v3.0</a></p></figure>';
++}
++export function cyberBand(desk){
++  if(!desk.fresh.length)return '';
++  return '<section class="cy-band" aria-labelledby="cy-h"><div class="cy-top"><h2 id="cy-h">'+shield+'<a href="cyber/">Cyber</a></h2><a href="cyber/">All Cyber coverage →</a></div><div class="cy-cols">'+desk.fresh.map(i=>{
++    const path=linkTo(i);
++    return '<article><div class="cy-k">'+spotlight(i,false)+'</div><h3><a href="'+path+'">'+esc(i.headline.en)+'</a></h3>'+
++      (i.figures?chart(i,false,desk,path+'#sources',true):'<p>'+esc(i.standfirst.en)+'</p>')+
++      '<div class="cy-by">'+bline(i,false)+'<br><a href="'+path+'#sources">'+(unique(i).length===1?'1 source':unique(i).length+' sources')+'</a></div></article>';
++  }).join('')+'</div></section>';
++}
++const storyTop=(i,p)=>'<div class="cy-k">'+spotlight(i,p)+'</div><h1>'+full(i.headline,p)+'</h1><p class="cy-deck">'+full(i.standfirst,p)+'</p>';
++function article(i,p,desk) {
++  const refs=unique(i);
++  const paragraphs=i.claims.map(c=>{
++    const idx=refs.indexOf(c.source)+1;
++    const label=c.date?time(c.date,p):c.role!=='fact'?roles[c.role][+p]:'';
++    return '<div class="cy-claim'+(c.date?' cy-dated':'')+'">'+(label?'<h2>'+label+'</h2>':'')+'<p>'+full(c.text,p)+' <sup><a href="#ref-'+idx+'" aria-label="'+(p?'Fonte ':'Source ')+idx+'">['+idx+']</a></sup></p></div>';
++  }).join('');
++  const links=refs.map((k,j)=>{
++    const s=desk.sources[k];
++    return '<li id="ref-'+(j+1)+'"><a href="'+esc(s.url)+'" rel="noopener">'+esc(s.publisher)+'</a>'+(s.published?' · '+time(s.published,p):'')+
++      '<div class="cy-read">'+(p?'Consultado a ':'Read ')+date(s.read_at.slice(0,10),p)+' · '+s.read_at.slice(11,16)+' UTC</div>'+
++      (s.mode==='OGL-3.0'?'<a href="'+ogl+'" rel="license noopener">'+esc(s.credit)+'</a>':'')+'</li>';
++  }).join('');
++  const attribution = !i.level||!i.correspondent ? credit(i,p) : (p?'Texto do correspondente de cibersegurança, um agente de IA (ChatGPT). A PrompTugal.news editou e verificou a peça.':'Drafted by our cyber correspondent, an AI agent (ChatGPT). PrompTugal.news edited and checked this piece.');
++  const free = i.level ? (p ? '<p class="charge">Esta página é e será sempre gratuita.</p>' : NEVER_LINE) : '';
++  return '<article class="cy-story"'+(free?' data-charge="never"':'')+'><header>'+storyTop(i,p)+'<p class="cy-by">'+attribution+' · '+status(i,p)+(i.signed?' · '+(p?'Aprovado por ':'Signed off by ')+esc(i.signed):'')+'</p>'+free+'</header><div class="cy-reading"><div>'+
++    paragraphs+'</div><div>'+chart(i,p,desk,'#sources')+'<section class="references" id="sources"><h2>'+(p?'De onde vem cada facto':'Where each fact comes from')+'</h2><ol>'+links+'</ol></section></div></div></article>';
++}
++function index(desk,p,up) {
++  const lead=desk.stories[0], rest=desk.stories.slice(1);
++  const story=(i,big)=>'<article class="'+(big?'cy-lead':'cy-sub')+'"><div class="cy-k">'+spotlight(i,p)+'</div><h2><a href="'+up+linkTo(i,p)+'">'+full(i.headline,p)+'</a></h2><p>'+full(i.standfirst,p)+'</p>'+
++    '<div class="cy-by">'+bline(i,p)+' · <a href="'+up+linkTo(i,!p)+'" hreflang="'+(p?'en-GB':'pt-PT')+'">'+(p?'English':'Português')+'</a></div></article>';
++  const figure=desk.stories.find(i=>i.figures);
++  return '<header class="cy-intro"><h1>'+(p?'Cibersegurança':'Cyber')+'</h1><p>'+(p?'Portugal e Reino Unido. O que dizem as entidades oficiais, que serviços voltaram a funcionar e que perguntas continuam em aberto.':'Cyber security in Portugal and the UK. What public bodies have confirmed, which services are back and what remains open.')+'</p></header>'+
++    '<div class="cy-index"><div>'+story(lead,true)+rest.map(i=>story(i,false)).join('')+'</div><aside>'+
++    (figure?chart(figure,p,desk,up+linkTo(figure,p)+'#sources'):'')+
++    (desk.events.length?'<a class="cy-date" href="'+up+linkTo(desk.events[0],p)+'"><b>'+(p?'Datas':'Dates')+' →</b><br>'+full(desk.events[0].headline,p)+' · '+date(desk.events[0].start,p)+'</a><a class="cy-more" href="'+up+linkTo(desk.events[0],!p)+'">'+(p?'Dates in English':'Datas em português')+'</a><br>':'')+
++    (desk.topic===false?'':'<a class="cy-more" href="'+up+'topics/ai-tech-cyber/">AI, Tech and Cyber →</a>')+'</aside></div>';
++}
++
++export function renderCyber({desk,css,write,base}) {
++  if(!desk.active) return;
++  for(const p of [false,true]){
++    const dir=(p?'pt/':'')+'cyber/';
++    const put=(tail,title,body,claimPage=false)=>{
++      const rel=dir+tail, depth=rel.split('/').length-1, up='../'.repeat(depth);
++      const other=up+(p?'':'pt/')+'cyber/'+tail;
++      const nav='<nav class="cy-nav" aria-label="Cyber"><a href="'+up+dir+'">'+shield+(p?'Cibersegurança':'Cyber')+'</a>'+
++        (desk.events.length?'<a href="'+up+dir+'events/">'+(p?'Datas':'Dates')+'</a>':'')+
++        '<a href="'+up+'cyber/feed.json">JSON Feed</a><a lang="'+(p?'en':'pt-PT')+'" hreflang="'+(p?'en-GB':'pt-PT')+'" href="'+other+'">'+(p?'English':'Português')+'</a></nav>';
++      const translated=p&&claimPage?'<p class="cy-note">Tradução do original em inglês.</p>':'';
++      write(rel+'index.html',page({title:title+' | PrompTugal.news',depth,css,body:nav+translated+body,section:'cyber',mainClass:'cy-main',cyber:true,lang:p?'pt-PT':'en-GB'}));
++    };
++    put('',p?'Cibersegurança':'Cyber',index(desk,p,'../'.repeat(p?2:1)));
++    for(const i of desk.stories) put(i.id+'/',i.headline[p?'pt':'en'],article(i,p,desk),true);
++    if(desk.events.length)put('events/',p?'Datas':'Dates','<header class="cy-intro"><h1>'+(p?'Datas':'Dates')+'</h1><p>'+(p?'Confirme as datas na página do organizador antes de viajar.':'Check the dates on the organiser’s page before you travel.')+'</p></header>'+
++      desk.events.map(i=>'<section class="references" id="'+i.id+'"><h2>'+full(i.headline,p)+'</h2><p>'+time(i.start,p)+' – '+time(i.end,p)+'</p><p>'+full(i.claims[0].text,p)+'</p><p class="cy-by">'+bline(i,p)+'</p>'+
++        unique(i).map(k=>'<a rel="noopener" href="'+esc(desk.sources[k].url)+'">'+esc(desk.sources[k].publisher)+'</a> · '+(p?'Consultado a ':'Read ')+date(desk.sources[k].read_at.slice(0,10),p)).join(' · ')+'</section>').join(''),true);
++  }
++  const items=desk.stories.map(i=>({id:base+linkTo(i),url:base+linkTo(i),title:i.headline.en,summary:i.standfirst.en,
++    content_text:i.claims.map(c=>(c.role==='fact'?'':roles[c.role][0]+' · ')+c.text.en).join('\n\n'),date_published:(i.published||i.news_date)+'T00:00:00Z',tags:['Cyber',kind(i,false)]})).sort((a,b)=>b.date_published.localeCompare(a.date_published));
++  write('cyber/feed.json',JSON.stringify({version:'https://jsonfeed.org/version/1.1',title:'Cyber | PrompTugal.news',home_page_url:base+'cyber/',feed_url:base+'cyber/feed.json',language:'en-GB',...feedMeta(base),items},null,1)+'\n');
++}
+diff --git a/build/render.mjs b/build/render.mjs
+index 2def5a3d52598c5fd3fad121210ab3e2130ce0ea..1e8994081247d3d0fc52d52d5e80928a2709e823 100644
+--- a/build/render.mjs
++++ b/build/render.mjs
+@@ -45,10 +45,13 @@ const sitesBar = (up) => `<nav class="ptsb" aria-label="The PrompTugal.news site
+ // The home footer's one link to /admin/ (Dinis, cl-6.homepage's session, 13:29:23Z, event ced972fc: "admin linked from the
+ // home page"). Only the home (depth 0) may carry it; the gate (build/admin.mjs) allows it there exactly once and nowhere else.
+ export const ADMIN_FOOT_LINK = ' · <a href="admin/">Admin</a>';
+-export function page({ title, depth, body, css, desc = '', base = '', script = '', mainClass = '', section = '', noindex = false, mast = '', adminLink = false }) {
++const NAV_PT = [['','Esta semana','home'],['pt/cyber/','Cibersegurança','cyber'],['regions/','Regiões','regions'],['weeks/','Semanas','weeks'],['about/','Sobre','about']];
++export function page({ title, depth, body, css, desc = '', base = '', script = '', mainClass = '', section = '', noindex = false, mast = '', adminLink = false, cyber = false, lang = 'en-GB' }) {
+   const up = '../'.repeat(depth);
++  const pt = lang === 'pt-PT';
++  const nav = pt ? NAV_PT : cyber ? [NAV[0], ['cyber/', 'Cyber', 'cyber'], ...NAV.slice(1)] : NAV;
+   return `<!doctype html>
+-<html lang="en-GB">
++<html lang="${esc(lang)}">
+ <head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+@@ -58,16 +61,16 @@ ${desc ? `<meta name="description" content="${esc(desc)}">\n` : ''}${noindex ? `
+ <style>${css}</style>
+ </head>
+ <body>
+-<a class="skip" href="#main">Skip to the content</a>
++<a class="skip" href="#main">${pt ? 'Saltar para o conteúdo' : 'Skip to the content'}</a>
+ ${sitesBar(up)}
+ <div class="w">
+ ${mast || `<header class="mast"><a class="brand" href="${up || './'}">PrompTugal.news</a>
+-<nav aria-label="Site">${NAV.map(([href, label, key]) => `<a href="${up}${href || (up ? '' : './')}"${key === section ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav></header>`}
++<nav aria-label="Site">${nav.map(([href, label, key]) => `<a href="${up}${href || (up ? '' : './')}"${key === section ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav></header>`}
+ <main id="main"${mainClass ? ` class="${esc(mainClass)}"` : ''}>
+ ${body}
+ </main>
+-<footer class="foot"><p>PrompTugal.news writes every story in its own words from official sources; each story ends with its references.</p>
+-<div class="row"><p class="small"><a href="${up}about/">About</a> · <a href="${up}sources/">Sources and coverage</a> · <a href="${up}privacy/">Privacy</a> · <a href="${up}feed.json">Feed</a>${adminLink && depth === 0 ? ADMIN_FOOT_LINK : ''}</p></div>
++<footer class="foot"><p>${pt ? 'A PrompTugal.news escreve a partir de fontes oficiais e indica as referências no fim de cada artigo.' : 'PrompTugal.news writes every story in its own words from official sources; each story ends with its references.'}</p>
++<div class="row"><p class="small"><a href="${up}about/">${pt?'Sobre':'About'}</a> · <a href="${up}sources/">${pt?'Fontes e cobertura':'Sources and coverage'}</a> · <a href="${up}privacy/">${pt?'Privacidade':'Privacy'}</a> · <a href="${up}feed.json">Feed</a>${adminLink && depth === 0 ? ADMIN_FOOT_LINK : ''}</p></div>
+ ${CONTACT_FOOT}</footer>
+ </div>
+ ${(typeof noindex === 'string' && /nofollow/.test(noindex)) ? '' : `<script src="${up}assets/obs/obs.js" defer></script>\n`}${script ? `<script>${script}</script>\n` : ''}</body>
+@@ -489,12 +492,12 @@ const intlBlock = (all) => {
+ <h3><a href="${storyLink(main, '')}">${esc(main.headline)}</a></h3>${main.standfirst ? `<p>${esc(main.standfirst)}</p>` : ''}</article>
+ <ul>${others.map((s) => `<li><a href="${storyLink(s, '')}">${s.kind === 'opinion' ? '<span class="opinion">Opinion</span>' : ''}${esc(s.headline)}</a></li>`).join('')}</ul></div></aside>`;
+ };
+-export function homeV3({ builtOn, data, asOf = null, thisWeek, latest = false, front, lead, rest, newest, explored = null, how = false, editor = null, intl = [] }) {
++export function homeV3({ cyberBand = '', builtOn, data, asOf = null, thisWeek, latest = false, front, lead, rest, newest, explored = null, how = false, editor = null, intl = [] }) {
+   const span = `Week ${Number(thisWeek.id.slice(-2))} · ${weekSpan(thisWeek.id)}`;
+   const weekLine = !front.length ? '' : latest
+     ? `<p class="meta wkline">Nothing yet in ${span}; these are our latest stories, with their own dates.</p>`
+     : `<p class="meta wkline"><a href="weeks/${thisWeek.id}/">This week so far · ${span}</a></p>`;
+-  return `${dataStrip(data, { builtOn, asOf, newest })}
++  return `${dataStrip(data, { builtOn, asOf, newest })}${cyberBand}
+ ${CALC}<section id="stories" class="v3stories" aria-labelledby="st-h"><h2 class="sec" id="st-h">Stories, town by town</h2>${weekLine}
+ <div class="stories">
+ <div class="v3lead">${lead ? `<article class="hlead${lead.key_figure ? ' hasfig' : ''}"${cvar(lead)}><div class="lt"><p class="meta kick">${whereLabel(lead)}${betaTag(lead)}</p>
+@@ -515,8 +518,11 @@ ${how ? HOW_LINE : ''}`;
+ // The B1 masthead: the azulejo band behind it, the wordmark, the statement, the strap and the strategy link, then the
+ // section nav as region chips (each region's own colour and icon; the other sections as plain links) and the towns.
+ // The dateline, reader actions and wordmark files stay as the gate requires.
++export const CYBER_SHIELD = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 2 3.5 5v6c0 5 4 9 8.5 11 4.5-2 8.5-6 8.5-11V5Z"/><path d="m8 12 3 3 5-6"/></svg>';
++export const CYBER_CHIP = '<a class="rchip" style="background:#102c3b" href="cyber/">'+CYBER_SHIELD+'Cyber</a>';
+ export function homeMast({ builtOn, mastDate = builtOn, sections, towns = [] }) {
+   const chip = ([href, label], i) => {
++    if (label === 'Cyber') return CYBER_CHIP;
+     const isTopic = label === TOPIC.name;
+     const colour = isTopic ? TOPIC.colour : COLOURS[label];
+     const cur = i ? '' : ' aria-current="page"';

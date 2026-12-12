@@ -38,5 +38,10 @@
       "publish": false,
       "hold": null
     }
-  ]
+  ],
+  "submission_commit": "18cee7090ad77c7d6b94e93c36293035ada67f99",
+  "signature": "unsigned",
+  "next_step": "Reviewed and signed handover to the editor. The T-0001a hold remains in force.",
+  "website_review": "board/for-review/README.md",
+  "deployed": false
 }
